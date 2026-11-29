@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="it">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Pannello GM | Horde RP Yokai</title>
+
+    <link rel="icon" type="image/x-icon" href="../assets/logo.ico">
+
+    <link rel="stylesheet" href="style.css">
+
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+</head>
+
+<body>
+
+    <style>
+    #schermata-manutenzione {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: #0b0f19;
+        background-image:
+            radial-gradient(at 0% 0%, hsla(25,40%,8%,1) 0, transparent 50%),
+            radial-gradient(at 50% 0%, hsla(30,50%,25%,0.3) 0, transparent 50%),
+            radial-gradient(at 100% 0%, hsla(15,55%,28%,0.25) 0, transparent 50%);
+        z-index: 999999;
+        display: none;
+        justify-content: center;
+        align-items: center;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #f3f4f6;
+        text-align: center;
+        box-sizing: border-box;
+        padding: 24px;
+    }
+
+    #schermata-manutenzione .card-manutenzione {
+        background: rgba(17, 24, 39, 0.7);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 48px 32px;
+        border-radius: 24px;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+        max-width: 480px;
+        width: 100%;
+    }
+
+    #schermata-manutenzione .badge-manutenzione {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: rgba(249, 115, 22, 0.12);
+        border: 1px solid rgba(249, 115, 22, 0.25);
+        color: #fb923c;
+        padding: 6px 14px;
+        border-radius: 100px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        margin-bottom: 28px;
+    }
+
+    #schermata-manutenzione .badge-dot {
+        width: 6px;
+        height: 6px;
+        background-color: #f97316;
+        border-radius: 50%;
+        animation: pulse-dot-manutenzione 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    #schermata-manutenzione .titolo-manutenzione {
+        font-size: 2rem;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        margin-bottom: 16px;
+        color: #ffffff;
+    }
+
+    #schermata-manutenzione .testo-manutenzione {
+        font-size: 1rem;
+        line-height: 1.6;
+        color: #9ca3af;
+        margin-bottom: 32px;
+    }
+
+    #schermata-manutenzione .dev-name {
+        color: #fb923c;
+        font-weight: 600;
+    }
+
+    #schermata-manutenzione .progress-bar-container {
+        width: 120px;
+        height: 3px;
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 10px;
+        margin: 0 auto 32px auto;
+        overflow: hidden;
+        position: relative;
+    }
+
+    #schermata-manutenzione .progress-bar-line {
+        width: 40%;
+        height: 100%;
+        background: linear-gradient(90deg, #f97316, #ea580c);
+        border-radius: 10px;
+        position: absolute;
+        animation: loading-bar-manutenzione 1.5s ease-in-out infinite;
+    }
+
+    #schermata-manutenzione .footer-manutenzione {
+        font-size: 0.8rem;
+        line-height: 1.5;
+        color: #6b7280;
+        border-top: 1px solid rgba(255, 255, 255, 0.05);
+        padding-top: 20px;
+    }
+
+    #schermata-manutenzione .footer-highlight {
+        color: #9ca3af;
+    }
+
+    @keyframes loading-bar-manutenzione {
+        0% { left: -40%; }
+        50% { left: 100%; }
+        100% { left: 100%; }
+    }
+
+    @keyframes pulse-dot-manutenzione {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: .4; transform: scale(0.9); }
+    }
+</style>
+
+<div id="schermata-manutenzione">
+    <div class="card-manutenzione">
+        <div class="badge-manutenzione">
+            <span class="badge-dot"></span>
+            Aggiornamento in corso
+        </div>
+        <h1 class="titolo-manutenzione">Sito in manutenzione</h1>
+        <p class="testo-manutenzione">
+            Il developer <span class="dev-name">Vitrio</span> sta lavorando per migliorare il sito e implementare nuove funzionalità. Il servizio tornerà regolare a breve.
+        </p>
+        <div class="progress-bar-container">
+            <div class="progress-bar-line"></div>
+        </div>
+        <div class="footer-manutenzione">
+            Vitrio - Tutti i diritti riservati<br>
+            <span class="footer-highlight">Sito in manutenzione! Torniamo a breve!</span>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function() {
+        const manutenzioneDiv = document.getElementById('schermata-manutenzione');
+
+        function controllaStatoManutenzione() {
+            fetch('status.txt?t=' + new Date().getTime())
+                .then(response => {
+                    if (!response.ok) throw new Error('File status non trovato');
+                    return response.text();
+                })
+                .then(stato => {
+                    const statoPulito = stato.trim().toLowerCase();
+                    if (statoPulito === 'on') {
+                        manutenzioneDiv.style.display = 'flex';
+                    } else {
+                        manutenzioneDiv.style.display = 'none';
+                    }
+                })
+                .catch(err => {
+                    console.log('Errore controllo manutenzione:', err);
+                });
+        }
+
+        controllaStatoManutenzione();
+        setInterval(controllaStatoManutenzione, 5000);
+    })();
+</script>
+
+<div class="banner-overlay"></div>
+
+<div id="login-page">
+    <div class="login-box">
+
+        <img src="../assets/logo.png" class="main-logo">
+
+        <h1>PANNELLO GM - HORDE RP YOKAI</h1>
+
+        <input type="email" id="email" value="gm.yokai@horde.it" disabled style="background-color: rgba(20,20,20,0.4); border-color: #2a1508;">
+        <input type="password" id="password" placeholder="Password">
+
+        <button onclick="login()">ACCEDI</button>
+
+    </div>
+</div>
+
+<div id="dashboard" class="hidden">
+
+    <aside class="sidebar">
+
+        <img src="../assets/logo.png" class="main-logo" alt="Logo Horde RP" style="margin-bottom: 20px;">
+
+        <h2>HORDE RP · YOKAI · GM</h2>
+
+        <button onclick="showSection('quests')">Quest</button>
+        <button onclick="showSection('players')">Giocatori</button>
+        <button onclick="showSection('rito')">Uscite & Riti</button>
+        <button onclick="showSection('clan')">Kodan</button>
+        <button onclick="showSection('frammenti')">Frammenti</button>
+        <button onclick="showSection('docs')">Documenti</button>
+
+        <button class="logout" onclick="logout()">
+            Esci
+        </button>
+
+    </aside>
+
+    <main>
+
+        <section id="quests" class="panel active">
+
+            <div class="topbar">
+                <h1>Gestione Quest</h1>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="addFolder('quests')" style="background: linear-gradient(135deg, #f59e0b, #d97706);">+ Nuova Cartella</button>
+                    <button onclick="openQuestModal()">+ Nuova Quest</button>
+                </div>
+            </div>
+
+            <div id="quest-list" class="grid grid-compact"></div>
+
+        </section>
+
+        <section id="players" class="panel">
+
+            <div class="topbar">
+                <h1>Giocatori</h1>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="addFolder('players')" style="background: linear-gradient(135deg, #f59e0b, #d97706);">+ Nuova Cartella</button>
+                    <button onclick="addPlayer()">+ Nuovo Player</button>
+                </div>
+            </div>
+
+            <div id="players-list" class="grid grid-compact"></div>
+
+        </section>
+
+        <section id="rito" class="panel">
+
+            <div class="topbar">
+                <h1>Uscite & Riti</h1>
+                <p style="color:var(--text-dim);font-size:0.85rem;margin:0;">Rito della Carne, Rito Divino e Uscita Ospitato: il player esce dalle cartelle Giocatori e resta solo qui. Cancellazione memoria = solo RP. Dati e frammenti restano. Usa <b>Archivia</b> per togliere un’uscita dalla vista Attivi senza eliminarla (consultabile in Archiviati).</p>
+            </div>
+
+            <div id="rito-list" class="grid grid-compact"></div>
+
+        </section>
+
+        <section id="clan" class="panel">
+
+            <div class="topbar">
+                <h1>Kodan</h1>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="addClan()">+ Nuovo Kodan</button>
+                </div>
+            </div>
+
+            <p style="color:var(--text-dim);font-size:0.85rem;margin:-10px 0 18px;">
+                Gestione dei <b>Kodan</b>: crea un kodan, assegna i membri dalle cartelle Giocatori e aggiungi note.
+                Tipo <b>Solo Yokai</b> o <b>Misto</b> (se misto puoi inserire anche nomi esterni con famiglia).
+                Clicca su un kodan per la scheda. In <b>Giocatori</b> compare il badge kodan (cliccabile) e il filtro per kodan.
+            </p>
+
+            <div id="clan-list" class="grid grid-compact"></div>
+
+        </section>
+
+        <section id="frammenti" class="panel">
+
+            <div class="topbar">
+                <h1>Frammenti</h1>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                    <button onclick="addFrammentoEvent()">+ Nuovo Evento</button>
+                    <button onclick="manageFrammentiPresets()" style="border-color: #f59e0b; color: #fbbf24;">
+                        <i class="fa-solid fa-sliders"></i> Gestisci Preset
+                    </button>
+                    <button onclick="openFrammentiRecapCompleto()" style="border-color: #ea580c; color: #fb923c;">
+                        <i class="fa-solid fa-chart-pie"></i> Recap Completo
+                    </button>
+                </div>
+            </div>
+
+            <div class="frammenti-week-bar" id="frammenti-week-bar">
+                <label for="frammenti-week-select"><i class="fa-solid fa-calendar-week"></i> Settimana <span id="week-range-hint">(Lun–Dom)</span>:</label>
+                <select id="frammenti-week-select" onchange="onFrammentiWeekChange()">
+                    <option value="current">Settimana corrente</option>
+                    <option value="all">Tutte le settimane (log completo)</option>
+                </select>
+                <span id="frammenti-week-label" class="frammenti-week-label"></span>
+                <button type="button" onclick="configureWeekStart()" class="btn-week-config" title="Configura inizio settimana">
+                    <i class="fa-solid fa-gear"></i> Configura settimana
+                </button>
+            </div>
+
+            <div class="frammenti-layout">
+                <div class="frammenti-events-box">
+                    <h2 class="frammenti-subtitle"><i class="fa-solid fa-calendar-days"></i> Eventi settimanali attivi <span id="frammenti-events-filter-hint" style="font-size:0.75rem;color:var(--text-dim);font-weight:400;"></span></h2>
+                    <div id="frammenti-events-list" class="grid grid-compact grid-events"></div>
+                </div>
+                <div class="frammenti-events-box">
+                    <h2 class="frammenti-subtitle"><i class="fa-solid fa-flag-checkered"></i> Eventi settimanali conclusi <span id="frammenti-events-conclusi-filter-hint" style="font-size:0.75rem;color:var(--text-dim);font-weight:400;"></span></h2>
+                    <div id="frammenti-events-conclusi-list" class="grid grid-compact grid-events"></div>
+                </div>
+                <div class="frammenti-events-box frammenti-repeatable-box">
+                    <h2 class="frammenti-subtitle"><i class="fa-solid fa-rotate"></i> Eventi ripetibili attivi <span id="frammenti-rep-active-hint" style="font-size:0.75rem;color:var(--text-dim);font-weight:400;">(restano attivi ogni settimana)</span></h2>
+                    <div id="frammenti-events-repeatable-list" class="grid grid-compact grid-events"></div>
+                </div>
+                <div class="frammenti-events-box frammenti-repeatable-box">
+                    <h2 class="frammenti-subtitle"><i class="fa-solid fa-flag-checkered"></i> Eventi ripetibili conclusi <span id="frammenti-rep-closed-hint" style="font-size:0.75rem;color:var(--text-dim);font-weight:400;"></span></h2>
+                    <div id="frammenti-events-repeatable-conclusi-list" class="grid grid-compact grid-events"></div>
+                </div>
+                <div id="frammenti-list" class="hidden" aria-hidden="true"></div>
+            </div>
+
+        </section>
+
+        <section id="docs" class="panel">
+
+            <div class="topbar">
+                <h1>Documenti</h1>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="addFolder('docs')" style="background: linear-gradient(135deg, #f59e0b, #d97706);">+ Nuova Cartella</button>
+                    <button onclick="addDoc()">+ Aggiungi</button>
+                </div>
+            </div>
+
+            <div id="docs-list" class="grid grid-compact"></div>
+
+        </section>
+
+</main>
+
+</div>
+
+<footer>
+    Horde RP · Yokai · Gestionale GM · Solo a scopo ludico &copy; 2026 • Vitrio - Tutti i diritti riservati
+</footer>
+
+<script src="firebase-config.js"></script>
+<script src="script.js"></script>
+
+</body>
+</html>

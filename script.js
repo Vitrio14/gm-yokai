@@ -13,11 +13,12 @@ firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
 
-/* ========== FIRESTORE OPTIMIZATION LAYER ==========
+/* ========== FIRESTORE OPTIMIZATION LAYER (v2) ==========
  * - Persistence offline (riduce letture ripetute)
  * - Un solo listener per collection (no nested onSnapshot / no leak)
  * - Cache in memoria condivisa
  * - Lazy-load sezioni: si sottoscrive solo quando apri il pannello
+ * - Debounce dei re-render (evita lag/scatti quando arrivano più snapshot)
  * - Players condivisi tra Giocatori e Uscite & Riti
  */
 try {
@@ -32,14 +33,16 @@ try {
     console.warn('enablePersistence non disponibile', e);
 }
 
-/** Cache in memoria: { foldersByType: {quests: QuerySnapshot|null, ...}, collections: {quests: ..., players: ...} } */
+/** Cache in memoria */
 const FS = {
     folders: {},          // type -> { docs: [{id, ...data}], raw: QuerySnapshot|null }
     data: {},             // collectionName -> { docs: [{id,...}], map: {id: data}, raw }
     unsubs: {},           // key -> unsubscribe fn
     sectionLoaded: {},    // sectionId -> true after first ensure
     renderers: {},        // collection/folder keys -> render callbacks
-    playersVersion: 0
+    playersVersion: 0,
+    _pendingRenders: {},  // key -> timeout id (debounce)
+    _renderDelay: 48      // ms: raggruppa snapshot ravvicinati
 };
 
 function fsSnapshotToList(snap) {
@@ -60,6 +63,29 @@ function fsSnapshotToMap(snap) {
     return map;
 }
 
+/** Esegue i callback di render in modo debounced (un solo paint per burst di snapshot) */
+function fsScheduleRender(key) {
+    if (FS._pendingRenders[key]) {
+        clearTimeout(FS._pendingRenders[key]);
+    }
+    FS._pendingRenders[key] = setTimeout(function () {
+        FS._pendingRenders[key] = null;
+        const cbs = FS.renderers[key] || [];
+        // requestAnimationFrame: allinea al frame del browser, riduce jank
+        requestAnimationFrame(function () {
+            cbs.forEach(function (cb) {
+                try { cb(); } catch (e) { console.error(e); }
+            });
+        });
+    }, FS._renderDelay);
+}
+
+/** Imposta HTML di una lista in un colpo solo (evita innerHTML += in loop = lag) */
+function setListHTML(container, html) {
+    if (!container) return;
+    container.innerHTML = html || '';
+}
+
 /** Assicura un listener unico su folders filtrati per type */
 function ensureFoldersListener(type, onChange) {
     const key = 'folders:' + type;
@@ -70,8 +96,7 @@ function ensureFoldersListener(type, onChange) {
     if (FS.unsubs[key]) return;
     FS.unsubs[key] = db.collection('folders').where('type', '==', type).onSnapshot(function (snap) {
         FS.folders[type] = { docs: fsSnapshotToList(snap), raw: snap };
-        const cbs = FS.renderers[key] || [];
-        cbs.forEach(function (cb) { try { cb(); } catch (e) { console.error(e); } });
+        fsScheduleRender(key);
     }, function (err) {
         console.error('folders listener', type, err);
     });
@@ -92,8 +117,7 @@ function ensureCollectionListener(name, onChange) {
             raw: snap
         };
         if (name === 'players') FS.playersVersion++;
-        const cbs = FS.renderers[key] || [];
-        cbs.forEach(function (cb) { try { cb(); } catch (e) { console.error(e); } });
+        fsScheduleRender(key);
     }, function (err) {
         console.error('collection listener', name, err);
     });
@@ -179,11 +203,22 @@ function unsubscribeAllFirestore() {
     Object.keys(FS.unsubs).forEach(function (k) {
         try { FS.unsubs[k](); } catch (e) {}
     });
+    Object.keys(FS._pendingRenders || {}).forEach(function (k) {
+        try { clearTimeout(FS._pendingRenders[k]); } catch (e) {}
+    });
     FS.unsubs = {};
     FS.sectionLoaded = {};
     FS.renderers = {};
     FS.folders = {};
     FS.data = {};
+    FS._pendingRenders = {};
+    // Pulisci anche listener legacy esterni al layer FS
+    if (typeof _frammentiEventsUnsub === 'function') { try { _frammentiEventsUnsub(); } catch (e) {} _frammentiEventsUnsub = null; }
+    else if (_frammentiEventsUnsub) { try { _frammentiEventsUnsub(); } catch (e) {} _frammentiEventsUnsub = null; }
+    if (_frammentiUnsub) { try { _frammentiUnsub(); } catch (e) {} _frammentiUnsub = null; }
+    if (_tempiUnsub) { try { _tempiUnsub(); } catch (e) {} _tempiUnsub = null; }
+    if (_abbracciUnsub) { try { _abbracciUnsub(); } catch (e) {} _abbracciUnsub = null; }
+    if (_punizioniUnsub) { try { _punizioniUnsub(); } catch (e) {} _punizioniUnsub = null; }
 }
 
 // Stati delle cartelle attive nelle varie sezioni
@@ -1226,17 +1261,17 @@ function loadQuests() {
         }
         delete container.dataset.fsLoading;
 
-            container.innerHTML = '';
+            const parts = [];
 
             if (currentQuestsFolder) {
                 // Vista interna alla cartella: Mostra bottone per tornare indietro
-                container.innerHTML += `
+                parts.push(`
                     <div class="card folder-card back-card" onclick="currentQuestsFolder = null; loadQuests();" style="border-color: #ef4444; cursor: pointer;">
                         <h3><i class="fa-solid fa-arrow-left"></i> Torna alle Cartelle</h3>
                         <p style="margin-top: 8px;">Cartella attiva: <b>${currentQuestsFolder.name}</b></p>
                     </div>
-                `;
-                container.innerHTML += buildSearchBarHtml('quests', 'Cerca quest per titolo, dinastia, player...');
+                `);
+                parts.push( buildSearchBarHtml('quests', 'Cerca quest per titolo, dinastia, player...'));
 
                 const questItems = [];
                 questsSnapshot.forEach(doc => {
@@ -1266,7 +1301,7 @@ function loadQuests() {
                         }
 
                         const qFilterText = [q.title, q.details, q.dynasty, q.player, q.status].filter(Boolean).join(' ');
-                        container.innerHTML += `
+                        parts.push( `
                             <div class="card" id="${cardId}" data-filter-text="${escapeAttr(qFilterText)}">
                                 <h3>${q.title}</h3>
 
@@ -1305,7 +1340,7 @@ function loadQuests() {
                                     </button>
                                 </div>
                             </div>
-                        `;
+                        `);
 
                         if (q.documentLink) {
                             setTimeout(() => {
@@ -1327,16 +1362,17 @@ function loadQuests() {
                         }
                     };
                 });
+                setListHTML(container, parts.join(''));
                 applyListFilter('quests');
             } else {
                 // Vista principale: mostra l'elenco delle cartelle disponibili
-                container.innerHTML += buildSearchBarHtml('quests', 'Cerca cartella per nome...');
+                parts.push( buildSearchBarHtml('quests', 'Cerca cartella per nome...'));
                 const folderItems = [];
                 foldersSnapshot.forEach(fDoc => {
                     folderItems.push({ id: fDoc.id, ...fDoc.data() });
                 });
                 sortAlpha(folderItems, 'name').forEach(f => {
-                    container.innerHTML += `
+                    parts.push( `
                         <div class="card folder-card" style="border-color: #f59e0b; cursor: pointer;" data-filter-text="${escapeAttr(f.name)}" onclick="currentQuestsFolder = {id: '${f.id}', name: '${f.name}'}; loadQuests();">
                             <h3><i class="fa-solid fa-folder" style="color: #f59e0b; margin-right: 8px;"></i> ${f.name}</h3>
                             <p>Apri per visualizzare le quest</p>
@@ -1346,8 +1382,9 @@ function loadQuests() {
                                 </button>
                             </div>
                         </div>
-                    `;
+                    `);
                 });
+                setListHTML(container, parts.join(''));
                 applyListFilter('quests');
             }
     }
@@ -1447,17 +1484,18 @@ function loadDocs() {
             return;
         }
         delete container.dataset.fsLoading;
+            const parts = [];
 
-            container.innerHTML = '';
+            /* clear via setListHTML */;
 
             if (currentDocsFolder) {
-                container.innerHTML += `
+                parts.push( `
                     <div class="card folder-card back-card" onclick="currentDocsFolder = null; loadDocs();" style="border-color: #ef4444; cursor: pointer;">
                         <h3><i class="fa-solid fa-arrow-left"></i> Torna alle Cartelle</h3>
                         <p style="margin-top: 8px;">Cartella attiva: <b>${currentDocsFolder.name}</b></p>
                     </div>
-                `;
-                container.innerHTML += buildSearchBarHtml('docs', 'Cerca documento per titolo...');
+                `);
+                parts.push( buildSearchBarHtml('docs', 'Cerca documento per titolo...'));
 
                 const docItems = [];
                 docsSnapshot.forEach(doc => {
@@ -1468,7 +1506,7 @@ function loadDocs() {
                 });
                 sortAlpha(docItems, 'title').forEach(d => {
                         const cardId = `doc-card-${d.id}`;
-                        container.innerHTML += `
+                        parts.push( `
                             <div class="card" id="${cardId}" data-filter-text="${escapeAttr(d.title || '')}">
                                 <h3>${d.title}</h3>
                                 <button
@@ -1485,7 +1523,7 @@ function loadDocs() {
                                     <i class="fa-solid fa-trash"></i> Elimina
                                 </button>
                             </div>
-                        `;
+                        `);
                         setTimeout(() => {
                             const el = document.getElementById(cardId);
                             if (el && d.link) el.setAttribute('data-content-src', d.link);
@@ -1503,15 +1541,16 @@ function loadDocs() {
                         }
                     };
                 });
-                applyListFilter('docs');
+                setListHTML(container, parts.join(''));
+        applyListFilter('docs');
             } else {
-                container.innerHTML += buildSearchBarHtml('docs', 'Cerca cartella per nome...');
+                parts.push( buildSearchBarHtml('docs', 'Cerca cartella per nome...'));
                 const folderItems = [];
                 foldersSnapshot.forEach(fDoc => {
                     folderItems.push({ id: fDoc.id, ...fDoc.data() });
                 });
                 sortAlpha(folderItems, 'name').forEach(f => {
-                    container.innerHTML += `
+                    parts.push( `
                         <div class="card folder-card" style="border-color: #f59e0b; cursor: pointer;" data-filter-text="${escapeAttr(f.name)}" onclick="currentDocsFolder = {id: '${f.id}', name: '${f.name}'}; loadDocs();">
                             <h3><i class="fa-solid fa-folder" style="color: #f59e0b; margin-right: 8px;"></i> ${f.name}</h3>
                             <p>Apri per visualizzare i documenti</p>
@@ -1521,9 +1560,10 @@ function loadDocs() {
                                 </button>
                             </div>
                         </div>
-                    `;
+                    `);
                 });
-                applyListFilter('docs');
+                setListHTML(container, parts.join(''));
+        applyListFilter('docs');
             }
     }
 
@@ -1873,16 +1913,16 @@ function loadPlayers() {
         }
         delete container.dataset.fsLoading;
 
-            container.innerHTML = '';
+            const parts = [];
 
             if (currentPlayersFolder) {
-                container.innerHTML += `
+                parts.push(`
                     <div class="card folder-card back-card" onclick="currentPlayersFolder = null; loadPlayers();" style="border-color: #ef4444; cursor: pointer;">
                         <h3><i class="fa-solid fa-arrow-left"></i> Torna alle Cartelle</h3>
                         <p style="margin-top: 8px;">Cartella attiva: <b>${currentPlayersFolder.name}</b></p>
                     </div>
-                `;
-                container.innerHTML += buildPlayersFilterBarHtml(true);
+                `);
+                parts.push( buildPlayersFilterBarHtml(true));
 
                 const playerItems = [];
                 const allPlayersForFamily = [];
@@ -1980,7 +2020,7 @@ function loadPlayers() {
                         const parentNamesForFilter = pParentIds.map(id => (playersMapFamily[id] && playersMapFamily[id].name) || '').join(' ');
                         const childNamesForFilter = myChildren.map(c => c.name || '').join(' ');
                         const filterText = [p.name, p.notes, p.grado, p.razza, (p.quests || []).join(' '), p.ferale ? 'ferale' : '', p.inattivo ? 'inattivo' : '', p.questLibro ? 'quest libro' : '', clanNamesForFilter].filter(Boolean).join(' ');
-                        container.innerHTML += `
+                        parts.push( `
                             <div class="${cardClass}" data-filter-text="${escapeAttr(filterText)}" data-grado="${escapeAttr(p.grado || '')}" data-razza="${escapeAttr(p.razza || '')}" data-ferale="${p.ferale ? '1' : '0'}" data-inattivo="${p.inattivo ? '1' : '0'}" data-quest-libro="${p.questLibro ? '1' : '0'}" data-clan-ids="${escapeAttr(clanIdsAttr)}">
                                 <h3>${p.name}</h3>
                                 ${gradoBadge}
@@ -2050,12 +2090,13 @@ function loadPlayers() {
                                     </button>
                                 </div>
                             </div>
-                        `;
+                        `);
 
                 });
                 if (!playerItems.length) {
-                    container.innerHTML += '<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun player in questa cartella. Usa «+ Nuovo Player» per aggiungerne uno.</p>';
+                    parts.push( '<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun player in questa cartella. Usa «+ Nuovo Player» per aggiungerne uno.</p>');
                 }
+                setListHTML(container, parts.join(''));
                 applyListFilter('players');
             } else {
                 // ID cartelle esistenti (tipo players)
@@ -2142,7 +2183,7 @@ function loadPlayers() {
                       </button>`
                     : '';
 
-                container.innerHTML += `
+                parts.push( `
                     <div class="players-legend-bar" style="grid-column: 1 / -1;">
                         <div class="players-legend-total">
                             <i class="fa-solid fa-users"></i>
@@ -2153,8 +2194,8 @@ function loadPlayers() {
                             ${orphanHint}
                         </div>
                     </div>
-                `;
-                container.innerHTML += buildPlayersFilterBarHtml(false);
+                `);
+                parts.push( buildPlayersFilterBarHtml(false));
 
                 const folderItems = [];
                 foldersSnapshot.forEach(fDoc => {
@@ -2163,7 +2204,7 @@ function loadPlayers() {
                 sortAlpha(folderItems, 'name').forEach(f => {
                     const n = countByFolder[f.id] || 0;
                     const countLabel = n === 1 ? '1 player' : (n + ' player');
-                    container.innerHTML += `
+                    parts.push( `
                         <div class="card folder-card" style="border-color: #f59e0b; cursor: pointer;" data-filter-text="${escapeAttr(f.name)}" onclick="openPlayersFolder('${f.id}', '${String(f.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}');">
                             <h3><i class="fa-solid fa-folder" style="color: #f59e0b; margin-right: 8px;"></i> ${f.name}</h3>
                             <p>Apri per visualizzare i player</p>
@@ -2174,8 +2215,9 @@ function loadPlayers() {
                                 </button>
                             </div>
                         </div>
-                    `;
+                    `);
                 });
+                setListHTML(container, parts.join(''));
                 applyListFilter('players');
             }
     }
@@ -2806,6 +2848,7 @@ function loadRitoPlayers() {
             return;
         }
         delete container.dataset.fsLoading;
+            const parts = [];
 
         const items = [];
         const allPlayersForFamily = [];
@@ -2824,7 +2867,7 @@ function loadRitoPlayers() {
             });
         });
         sortAlpha(items, 'name');
-        container.innerHTML = '';
+        /* clear via setListHTML */;
 
         if (items.length === 0) {
             container.innerHTML = `
@@ -2835,7 +2878,7 @@ function loadRitoPlayers() {
             return;
         }
 
-        container.innerHTML += buildRitoFilterBarHtml();
+        parts.push( buildRitoFilterBarHtml());
 
         items.forEach(p => {
             let activeQuestsHTML = '';
@@ -2888,7 +2931,7 @@ function loadRitoPlayers() {
             const archiveBtn = isExitArchived
                 ? `<button class="btn-tempo-unarchive" onclick="unarchiveExit('${p.id}')" title="Ripristina dalla lista Archiviati">Ripristina</button>`
                 : `<button class="btn-tempo-archive" onclick="archiveExit('${p.id}')" title="Archivia (non elimina)">Archivia</button>`;
-            container.innerHTML += `
+            parts.push( `
                 <div class="${cardClass}" data-filter-text="${escapeAttr(ritoFilterText)}" data-exit-type="${escapeAttr(exitType)}" data-exit-archived="${isExitArchived ? '1' : '0'}">
                     <h3>${p.name}</h3>
                     ${isExitArchived ? '<div class="status tempo-status-archived">📦 Archiviato</div>' : ''}
@@ -2911,8 +2954,9 @@ function loadRitoPlayers() {
                         <button class="delete-btn btn-icon-only" onclick="confirmDelete('players', '${p.id}', loadRitoPlayers)" title="Elimina">🗑️</button>
                     </div>
                 </div>
-            `;
+            `);
         });
+        setListHTML(container, parts.join(''));
         applyListFilter('rito');
     }
 
@@ -3432,20 +3476,25 @@ function loadFrammentiEvents() {
     const container = document.getElementById('frammenti-events-list');
     if (!container) return;
 
-    if (_frammentiEventsUnsub) {
-        try { _frammentiEventsUnsub(); } catch (e) {}
-        _frammentiEventsUnsub = null;
-    }
-
-    _frammentiEventsUnsub = db.collection('frammentiEvents').onSnapshot(snapshot => {
-        const items = [];
-        snapshot.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+    function __onFrammentiEvents() {
+        const items = (FS.data.frammentiEvents && FS.data.frammentiEvents.docs)
+            ? FS.data.frammentiEvents.docs.slice()
+            : [];
         _frammentiAllEvents = items;
         // Sposta eventi aperti (non ripetibili) e assegnazioni pending alla settimana corrente
         rolloverOpenEventsToCurrentWeek();
         refreshFrammentiWeekSelect();
         renderFrammentiEventsList();
-    });
+    }
+    // Un solo listener condiviso + debounce FS
+    if (_frammentiEventsUnsub) {
+        try { _frammentiEventsUnsub(); } catch (e) {}
+        _frammentiEventsUnsub = null;
+    }
+    ensureCollectionListener('frammentiEvents', __onFrammentiEvents);
+    if (FS.data.frammentiEvents && FS.data.frammentiEvents.docs) {
+        __onFrammentiEvents();
+    }
 }
 
 /** Conta assegnazioni consegnate / totali per un evento (da _frammentiAllItems) */
@@ -4690,14 +4739,10 @@ function loadFrammenti() {
     const container = document.getElementById('frammenti-list');
     if (!container) return;
 
-    if (_frammentiUnsub) {
-        try { _frammentiUnsub(); } catch (e) {}
-        _frammentiUnsub = null;
-    }
-
-    _frammentiUnsub = db.collection('frammenti').onSnapshot(snapshot => {
-        const items = [];
-        snapshot.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+    function __onFrammenti() {
+        const items = (FS.data.frammenti && FS.data.frammenti.docs)
+            ? FS.data.frammenti.docs.slice()
+            : [];
         _frammentiAllItems = items;
         // Dopo aver i dati assegnazioni, completa il rollover (eventi + pending)
         rolloverOpenEventsToCurrentWeek();
@@ -4706,7 +4751,15 @@ function loadFrammenti() {
         if (typeof renderFrammentiEventsList === 'function') {
             renderFrammentiEventsList();
         }
-    });
+    }
+    if (_frammentiUnsub) {
+        try { _frammentiUnsub(); } catch (e) {}
+        _frammentiUnsub = null;
+    }
+    ensureCollectionListener('frammenti', __onFrammenti);
+    if (FS.data.frammenti && FS.data.frammenti.docs) {
+        __onFrammenti();
+    }
 }
 
 function toggleFrammentoStatus(id, nextStatus) {
@@ -5478,19 +5531,22 @@ function formatPunizioneFlagHtml(playerId, playerName) {
 }
 
 function ensurePunizioniListener() {
-    if (_punizioniUnsub) return;
-    _punizioniUnsub = db.collection('punizioni').onSnapshot(snapshot => {
-        const items = [];
-        snapshot.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+    if (FS.unsubs['col:punizioni']) {
+        // già attivo via FS; registra solo side-effects se serve
+    }
+    function __onPunizioni() {
+        const items = (FS.data.punizioni && FS.data.punizioni.docs)
+            ? FS.data.punizioni.docs.slice()
+            : [];
         _punizioniAll = items;
         syncExpiredPunizioni(items);
         rebuildPunizioniActiveMap(items);
         if (typeof renderTempiListFromCache === 'function') {
             try { renderTempiListFromCache(); } catch (e) {}
         }
-        // Aggiorna flag punizioni sulle card giocatori già renderizzate
+        // Aggiorna flag punizioni sulle card giocatori già renderizzate (DOM leggero, no re-render full)
         try {
-            document.querySelectorAll('#players-list .card[data-grado], #players-list .card').forEach(card => {
+            document.querySelectorAll('#players-list .card').forEach(card => {
                 const h3 = card.querySelector('h3');
                 if (!h3) return;
                 const name = h3.textContent.trim();
@@ -5513,7 +5569,15 @@ function ensurePunizioniListener() {
                 }
             });
         } catch (e) {}
-    });
+    }
+    if (_punizioniUnsub) {
+        try { _punizioniUnsub(); } catch (e) {}
+        _punizioniUnsub = null;
+    }
+    ensureCollectionListener('punizioni', __onPunizioni);
+    if (FS.data.punizioni && FS.data.punizioni.docs) {
+        __onPunizioni();
+    }
 }
 
 function openPlayerPunizioniModal(playerId, playerName) {
@@ -6764,9 +6828,11 @@ function loadTempi() {
     }
 
     ensurePunizioniListener();
-    _tempiUnsub = db.collection('tempi').onSnapshot(snapshot => {
-        const items = [];
-        snapshot.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+
+    function __render_loadTempi() {
+        const items = (FS.data.tempi && FS.data.tempi.docs)
+            ? FS.data.tempi.docs.map(function (t) { return Object.assign({}, t); })
+            : [];
         _tempiItemsCache = items;
         syncExpiredTempi(items);
 
@@ -6790,11 +6856,11 @@ function loadTempi() {
             return String(b.endDate || '').localeCompare(String(a.endDate || ''));
         });
 
-        container.innerHTML = '';
-        container.innerHTML += buildTempiFilterBarHtml();
+        const parts = [];
+        parts.push( buildTempiFilterBarHtml());
 
         if (items.length === 0) {
-            container.innerHTML += `<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun tempo registrato. Usa «+ Nuovo Tempo» e scegli un player dalla lista Giocatori.</p>`;
+            parts.push( `<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun tempo registrato. Usa «+ Nuovo Tempo» e scegli un player dalla lista Giocatori.</p>`);
             return;
         }
 
@@ -6896,13 +6962,13 @@ function loadTempi() {
         groups.forEach(g => {
             const groupItems = items.filter(t => (t.tipo || 'custom') === g.key);
             if (!groupItems.length) return;
-            container.innerHTML += `
+            parts.push( `
                 <div class="tempi-group-header" data-tempo-group="${g.key}" style="grid-column:1/-1;">
                     <h2 class="tempi-group-title"><i class="${g.icon}"></i> ${g.title} <span class="tempi-group-count">${groupItems.length}</span></h2>
                 </div>
-            `;
+            `);
             groupItems.forEach(t => {
-                container.innerHTML += renderTempoCard(t);
+                parts.push( renderTempoCard(t));
             });
         });
 
@@ -6910,18 +6976,24 @@ function loadTempi() {
         const known = new Set(groups.map(g => g.key));
         const other = items.filter(t => !known.has(t.tipo || 'custom'));
         if (other.length) {
-            container.innerHTML += `
+            parts.push( `
                 <div class="tempi-group-header" data-tempo-group="other" style="grid-column:1/-1;">
                     <h2 class="tempi-group-title"><i class="fa-solid fa-question"></i> Altri <span class="tempi-group-count">${other.length}</span></h2>
                 </div>
-            `;
+            `);
             other.forEach(t => {
-                container.innerHTML += renderTempoCard(t);
+                parts.push( renderTempoCard(t));
             });
         }
 
+        setListHTML(container, parts.join(''));
         applyListFilter('tempi');
-    });
+    }
+
+    ensureCollectionListener('tempi', __render_loadTempi);
+    if (FS.data.tempi && FS.data.tempi.docs) {
+        __render_loadTempi();
+    }
 }
 
 
@@ -7556,9 +7628,11 @@ function loadAbbracci() {
         _abbracciUnsub = null;
     }
 
-    _abbracciUnsub = db.collection('abbracci').onSnapshot(snapshot => {
-        const items = [];
-        snapshot.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+    function __render_loadAbbracci() {
+    const parts = [];
+        const items = (FS.data.abbracci && FS.data.abbracci.docs)
+            ? FS.data.abbracci.docs.map(function (a) { return Object.assign({}, a); })
+            : [];
 
         const order = { in_corso: 0, pronto: 1, concluso: 2 };
         items.sort((a, b) => {
@@ -7568,11 +7642,11 @@ function loadAbbracci() {
             return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
         });
 
-        container.innerHTML = '';
-        container.innerHTML += buildAbbraccioFilterBarHtml();
+        /* clear via setListHTML */;
+        parts.push( buildAbbraccioFilterBarHtml());
 
         if (!items.length) {
-            container.innerHTML += `<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun abbraccio registrato. Usa 🩸 sugli Ospiti in Giocatori, oppure «+ Nuovo Abbraccio».</p>`;
+            parts.push( `<p style="grid-column:1/-1;color:var(--text-dim);padding:16px;">Nessun abbraccio registrato. Usa 🩸 sugli Ospiti in Giocatori, oppure «+ Nuovo Abbraccio».</p>`);
             return;
         }
 
@@ -7626,7 +7700,7 @@ function loadAbbracci() {
                 ? `<button class="btn-tempo-unarchive" onclick="unarchiveAbbraccio('${a.id}')" title="Ripristina dalla lista Archiviati">Ripristina</button>`
                 : `<button class="btn-tempo-archive" onclick="archiveAbbraccio('${a.id}')" title="Archivia (non elimina)">Archivia</button>`;
 
-            container.innerHTML += `
+            parts.push( `
                 <div class="card ${cardExtra}" data-filter-text="${escapeAttr(filterText)}" data-abbraccio-status="${escapeAttr(status)}" data-abbraccio-archived="${isArchived ? '1' : '0'}">
                     <h3>${escapeAttr(a.playerName || '—')}</h3>
                     ${isArchived ? '<div class="status tempo-status-archived">📦 Archiviato</div>' : ''}
@@ -7645,13 +7719,17 @@ function loadAbbracci() {
                         <button class="delete-btn btn-icon-only" onclick="confirmDelete('abbracci', '${a.id}', loadAbbracci)" title="Elimina">🗑️</button>
                     </div>
                 </div>
-            `;
+            `);
         });
 
+        setListHTML(container, parts.join(''));
         applyListFilter('abbraccio');
-    }, err => {
-        console.error('loadAbbracci', err);
-    });
+    }
+
+    ensureCollectionListener('abbracci', __render_loadAbbracci);
+    if (FS.data.abbracci && FS.data.abbracci.docs) {
+        __render_loadAbbracci();
+    }
 }
 
 

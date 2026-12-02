@@ -2052,9 +2052,7 @@ function loadPlayers() {
                         const gradoBadge = p.grado
                             ? `<div class="status grado-status grado-${String(p.grado).toLowerCase()}">${p.grado}</div>`
                             : '';
-                        const razzaBadge = p.razza
-                            ? `<div class="status razza-status razza-${String(p.razza).toLowerCase()}">${escapeAttr(p.razza)}</div>`
-                            : '';
+                        const razzaBadge = ''; // razze dismesse
                         const punBadge = (typeof formatPunizioneFlagHtml === 'function')
                             ? formatPunizioneFlagHtml(p.id, p.name)
                             : '';
@@ -2168,9 +2166,8 @@ function loadPlayers() {
                     folderIdList.push(fDoc.id);
                 });
 
-                // Contatori: TUTTI i player attivi (no rito/uscita)
+                // Contatori: TUTTI i player attivi (no rito/uscita) — solo famiglie Yokai
                 const countByFolder = {};
-                // Adulto = Adulta+Adulto, Neonato = Neonata+Neonato (badge resta distinto)
                 const countByGrado = {
                     Maestri: 0,
                     Kitsune: 0,
@@ -2196,12 +2193,12 @@ function loadPlayers() {
                         orphanIds.push(doc.id);
                     }
 
-                    const g = (p.grado || '').trim();
-                    if (g === 'Maestri') countByGrado.Maestri++;
-                    else if (g === 'Mentore') countByGrado.Mentore++;
-                    else if (g === 'Adulta' || g === 'Adulto') countByGrado.Adulto++;
-                    else if (g === 'Neonata' || g === 'Neonato') countByGrado.Neonato++;
-                    else if (g === 'Ospite') countByGrado.Ospite++;
+                    const ng = normalizeGradoKey(p.grado);
+                    if (ng === 'Maestri') countByGrado.Maestri++;
+                    else if (ng === 'Kitsune') countByGrado.Kitsune++;
+                    else if (ng === 'Shinigami') countByGrado.Shinigami++;
+                    else if (ng === 'Oni') countByGrado.Oni++;
+                    else if (ng === 'Nekomata') countByGrado.Nekomata++;
                     else countByGrado['']++;
                 });
 
@@ -2221,14 +2218,14 @@ function loadPlayers() {
                     orphanIds.length = 0;
                 }
 
-                // Legenda: Adulto e Neonato aggregati; maschio/femmina resta sulla targhetta del player
+                // Legenda: solo famiglie Yokai
                 const gradoOrder = [
-                    { key: 'Maestri', label: 'Maestri', cls: 'grado-ekaton' },
-                    { key: 'Mentore', label: 'Mentore', cls: 'grado-mentore' },
-                    { key: 'Adulto', label: 'Adulto', cls: 'grado-adulto' },
-                    { key: 'Neonato', label: 'Neonato', cls: 'grado-neonato' },
-                    { key: 'Ospite', label: 'Ospite', cls: 'grado-ospite' },
-                    { key: '', label: 'Senza grado', cls: 'grado-none' }
+                    { key: 'Maestri', label: 'Maestri', cls: 'grado-maestri' },
+                    { key: 'Kitsune', label: 'Kitsune', cls: 'grado-kitsune' },
+                    { key: 'Shinigami', label: 'Shinigami', cls: 'grado-shinigami' },
+                    { key: 'Oni', label: 'Oni', cls: 'grado-oni' },
+                    { key: 'Nekomata', label: 'Nekomata', cls: 'grado-nekomata' },
+                    { key: '', label: 'Senza famiglia', cls: 'grado-none' }
                 ];
                 let legendChips = gradoOrder.map(g => {
                     const n = countByGrado[g.key] || 0;

@@ -450,7 +450,7 @@ const SECTION_LIST_IDS = {
     clan: 'clan-list'
 };
 
-/** Normalizza grado: Adulta/Adulto → Adulto, Neonata/Neonato → Neonato */
+/** Normalizza grado: Adulta/Adulto → Adulto, Neonata/Neonato → Neonato; Ospite resta Ospite */
 function normalizeGradoKey(g) {
     const s = (g == null ? '' : String(g)).trim();
     if (!s) return '';
@@ -459,7 +459,8 @@ function normalizeGradoKey(g) {
     if (lower === 'kitsune' || lower === 'mentore') return 'Kitsune';
     if (lower === 'shinigami' || lower === 'adulta' || lower === 'adulto') return 'Shinigami';
     if (lower === 'oni' || lower === 'neonata' || lower === 'neonato') return 'Oni';
-    if (lower === 'nekomata' || lower === 'ospite') return 'Nekomata';
+    if (lower === 'nekomata') return 'Nekomata';
+    if (lower === 'ospite') return 'Ospite';
     return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -577,6 +578,7 @@ function buildPlayersFilterBarHtml(insideFolder) {
         { key: 'Shinigami', label: 'Shinigami' },
         { key: 'Oni', label: 'Oni' },
         { key: 'Nekomata', label: 'Nekomata' },
+        { key: 'Ospite', label: 'Ospite' },
         { key: '', label: 'Senza famiglia' }
     ];
     const chips = grados.map(g => {
@@ -1909,6 +1911,7 @@ function addPlayer() {
                 <option value="Shinigami">Shinigami</option>
                 <option value="Oni">Oni</option>
                 <option value="Nekomata">Nekomata</option>
+                <option value="Ospite">Ospite</option>
             </select>
             <label style="display:flex;align-items:center;gap:10px;text-align:left;margin:12px 0 4px 4px;color:#a0a0a0;font-size:13px;font-weight:600;">
                 <input type="checkbox" id="player-spirito" style="width:auto;margin:0;accent-color:#f59e0b;"> Spirito
@@ -2174,6 +2177,7 @@ function loadPlayers() {
                     Shinigami: 0,
                     Oni: 0,
                     Nekomata: 0,
+                    Ospite: 0,
                     '': 0
                 };
                 let totalActive = 0;
@@ -2199,6 +2203,7 @@ function loadPlayers() {
                     else if (ng === 'Shinigami') countByGrado.Shinigami++;
                     else if (ng === 'Oni') countByGrado.Oni++;
                     else if (ng === 'Nekomata') countByGrado.Nekomata++;
+                    else if (ng === 'Ospite') countByGrado.Ospite++;
                     else countByGrado['']++;
                 });
 
@@ -2225,6 +2230,7 @@ function loadPlayers() {
                     { key: 'Shinigami', label: 'Shinigami', cls: 'grado-shinigami' },
                     { key: 'Oni', label: 'Oni', cls: 'grado-oni' },
                     { key: 'Nekomata', label: 'Nekomata', cls: 'grado-nekomata' },
+                    { key: 'Ospite', label: 'Ospite', cls: 'grado-ospite' },
                     { key: '', label: 'Senza famiglia', cls: 'grado-none' }
                 ];
                 let legendChips = gradoOrder.map(g => {
@@ -2382,9 +2388,9 @@ function openPlayerModal(playerId) {
 
                 const gradoVal = player.grado || '';
                 // Solo famiglie attive (niente Neonato/Adulto/razze)
-                const gradoList = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata'];
+                const gradoList = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata', 'Ospite'];
                 if (gradoVal && gradoList.indexOf(gradoVal) === -1) {
-                    // mantieni valore attuale in elenco se diverso (es. Ospite già assegnato)
+                    // mantieni valore attuale in elenco se diverso
                     gradoList.push(gradoVal);
                 }
                 const gradoOptions = gradoList

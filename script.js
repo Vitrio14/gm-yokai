@@ -2384,13 +2384,22 @@ function openPlayerModal(playerId) {
                     : (exitType === 'uscita_ospitato' ? ' · Uscita ospitato' : ''));
 
                 const gradoVal = player.grado || '';
-                const gradoOptions = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata']
+                // Include valori legacy (Neonato/Adulto/Ospite) + famiglie attuali, senza duplicati
+                const gradoList = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata', 'Neonato', 'Adulto', 'Ospite'];
+                if (gradoVal && gradoList.indexOf(gradoVal) === -1) {
+                    gradoList.push(gradoVal);
+                }
+                const gradoOptions = gradoList
                     .map(g => {
-                        const label = g || '— Nessuno —';
+                        const label = g || '— Nessuna —';
                         return `<option value="${g}" ${gradoVal === g ? 'selected' : ''}>${label}</option>`;
                     }).join('');
                 const razzaVal = player.razza || '';
-                const razzaOptions = ['', 'Drakovich', 'Nosferatu', 'Strigoi', 'Banshee']
+                const razzaList = ['', 'Drakovich', 'Nosferatu', 'Strigoi', 'Banshee'];
+                if (razzaVal && razzaList.indexOf(razzaVal) === -1) {
+                    razzaList.push(razzaVal);
+                }
+                const razzaOptions = razzaList
                     .map(r => {
                         const label = r || '— Nessuna —';
                         return `<option value="${r}" ${razzaVal === r ? 'selected' : ''}>${label}</option>`;
@@ -2405,6 +2414,13 @@ function openPlayerModal(playerId) {
                         </label>
                         <select id="player-grado-edit" class="swal2-select">
                             ${gradoOptions}
+                        </select>
+
+                        <label style="display:block; text-align:left; margin: 8px 0 4px 4px; color: #a0a0a0; font-size:13px; font-weight:600;">
+                            Razza
+                        </label>
+                        <select id="player-razza-edit" class="swal2-select">
+                            ${razzaOptions}
                         </select>
 
                         <label style="display:flex;align-items:center;gap:10px;text-align:left;margin:12px 0 4px 4px;color:#a0a0a0;font-size:13px;font-weight:600;">
@@ -2463,30 +2479,38 @@ function openPlayerModal(playerId) {
                     },
                     preConfirm: () => {
                         const selectedQuests = getMultiSelectValues('player-quests-ms');
-                        const parentIds = getMultiSelectValues('player-parents-edit-ms');
+                        const gradoEl = document.getElementById('player-grado-edit');
+                        const razzaEl = document.getElementById('player-razza-edit');
+                        const notesEl = document.getElementById('player-notes-edit');
+                        const spiritoEl = document.getElementById('player-spirito-edit');
                         return {
-                            notes: document.getElementById('player-notes-edit').value,
+                            notes: notesEl ? notesEl.value : '',
                             quests: selectedQuests,
-                            grado: document.getElementById('player-grado-edit').value || '',
-                            razza: document.getElementById('player-razza-edit').value || '',
-                            parentIds
+                            grado: gradoEl ? (gradoEl.value || '') : '',
+                            razza: razzaEl ? (razzaEl.value || '') : '',
+                            ferale: !!(spiritoEl && spiritoEl.checked)
                         };
                     }
                 }).then((result) => {
-                    if (result.isConfirmed) {
+                    if (result.isConfirmed && result.value) {
+                        const payload = {
+                            notes: result.value.notes,
+                            quests: result.value.quests,
+                            grado: result.value.grado,
+                            razza: result.value.razza,
+                            ferale: !!result.value.ferale,
+                            spirito: !!result.value.ferale
+                        };
+                        // Non toccare parentIds: non sono modificabili da questo modal
                         db.collection('players')
                             .doc(playerId)
-                            .update({
-                                notes: result.value.notes,
-                                quests: result.value.quests,
-                                grado: result.value.grado,
-                                razza: '',
-                                parentIds: [],
-                                ferale: !!result.value.ferale,
-                                spirito: !!result.value.ferale
-                            })
+                            .update(payload)
                             .then(() => {
                                 showToast('Player aggiornato');
+                            })
+                            .catch(function (err) {
+                                console.error('update player', err);
+                                showToast('Errore salvataggio: ' + (err.message || 'sconosciuto'));
                             });
                     }
                 });

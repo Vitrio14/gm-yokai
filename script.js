@@ -2384,25 +2384,16 @@ function openPlayerModal(playerId) {
                     : (exitType === 'uscita_ospitato' ? ' · Uscita ospitato' : ''));
 
                 const gradoVal = player.grado || '';
-                // Include valori legacy (Neonato/Adulto/Ospite) + famiglie attuali, senza duplicati
-                const gradoList = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata', 'Neonato', 'Adulto', 'Ospite'];
+                // Solo famiglie attive (niente Neonato/Adulto/razze)
+                const gradoList = ['', 'Maestri', 'Kitsune', 'Shinigami', 'Oni', 'Nekomata'];
                 if (gradoVal && gradoList.indexOf(gradoVal) === -1) {
+                    // mantieni valore attuale in elenco se diverso (es. Ospite già assegnato)
                     gradoList.push(gradoVal);
                 }
                 const gradoOptions = gradoList
                     .map(g => {
                         const label = g || '— Nessuna —';
                         return `<option value="${g}" ${gradoVal === g ? 'selected' : ''}>${label}</option>`;
-                    }).join('');
-                const razzaVal = player.razza || '';
-                const razzaList = ['', 'Drakovich', 'Nosferatu', 'Strigoi', 'Banshee'];
-                if (razzaVal && razzaList.indexOf(razzaVal) === -1) {
-                    razzaList.push(razzaVal);
-                }
-                const razzaOptions = razzaList
-                    .map(r => {
-                        const label = r || '— Nessuna —';
-                        return `<option value="${r}" ${razzaVal === r ? 'selected' : ''}>${label}</option>`;
                     }).join('');
 
                 Swal.fire({
@@ -2414,13 +2405,6 @@ function openPlayerModal(playerId) {
                         </label>
                         <select id="player-grado-edit" class="swal2-select">
                             ${gradoOptions}
-                        </select>
-
-                        <label style="display:block; text-align:left; margin: 8px 0 4px 4px; color: #a0a0a0; font-size:13px; font-weight:600;">
-                            Razza
-                        </label>
-                        <select id="player-razza-edit" class="swal2-select">
-                            ${razzaOptions}
                         </select>
 
                         <label style="display:flex;align-items:center;gap:10px;text-align:left;margin:12px 0 4px 4px;color:#a0a0a0;font-size:13px;font-weight:600;">
@@ -2480,14 +2464,12 @@ function openPlayerModal(playerId) {
                     preConfirm: () => {
                         const selectedQuests = getMultiSelectValues('player-quests-ms');
                         const gradoEl = document.getElementById('player-grado-edit');
-                        const razzaEl = document.getElementById('player-razza-edit');
                         const notesEl = document.getElementById('player-notes-edit');
                         const spiritoEl = document.getElementById('player-spirito-edit');
                         return {
                             notes: notesEl ? notesEl.value : '',
                             quests: selectedQuests,
                             grado: gradoEl ? (gradoEl.value || '') : '',
-                            razza: razzaEl ? (razzaEl.value || '') : '',
                             ferale: !!(spiritoEl && spiritoEl.checked)
                         };
                     }
@@ -2497,11 +2479,10 @@ function openPlayerModal(playerId) {
                             notes: result.value.notes,
                             quests: result.value.quests,
                             grado: result.value.grado,
-                            razza: result.value.razza,
                             ferale: !!result.value.ferale,
                             spirito: !!result.value.ferale
                         };
-                        // Non toccare parentIds: non sono modificabili da questo modal
+                        // Non toccare parentIds / razza: non modificabili da questo modal
                         db.collection('players')
                             .doc(playerId)
                             .update(payload)
